@@ -1,0 +1,42 @@
+name: Pobierz dane i opublikuj
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5,17 * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  strona:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pobierz dane
+        run: |
+          mkdir -p site/data
+          cp index.html site/
+          Y=$(date +%y); M=$(date +%-m); Y=$((10#$Y))
+          if [ "$M" -lt 7 ]; then Y=$((Y-1)); fi
+          BASE=https://www.football-data.co.uk
+          CUR=$(printf '%02d%02d' $Y $((Y+1))); PREV=$(printf '%02d%02d' $((Y-1)) $Y)
+          get(){ curl -fsSL --retry 3 -o "site/data/$1" "$2" || echo "::warning::Brak pliku $1"; }
+          for L in E0 D1 F1 SP1 P1 I1; do
+            get $L.csv $BASE/mmz4281/$CUR/$L.csv
+            get ${L}_prev.csv $BASE/mmz4281/$PREV/$L.csv
+          done
+          get fixtures.csv $BASE/fixtures.csv
+          get POL.csv $BASE/new/POL.csv
+          get fixtures_new.csv $BASE/new_league_fixtures.csv
+          test -s site/data/fixtures.csv
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
