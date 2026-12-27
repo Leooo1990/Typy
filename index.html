@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="apple-mobile-web-app-title" content="Typy">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Statystyki piłkarskie</title>
+<meta name="claude:search" content="Prosta aplikacja po polsku do statystyk Premier League. Po wczytaniu plików CSV z wynikami i terminarzem pokazuje pięć najbardziej prawdopodobnych zdarzeń w najbliższej kolejce: rzuty rożne, żółte kartki i faule, z podziałem na mecze u siebie i na wyjeździe.">
+<style>
+:root{--bg:#f4f6f4;--card:#fff;--fg:#14201a;--mut:#5d6b63;--acc:#0b7a43;--line:#d9e0db;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1512;--card:#19221d;--fg:#e8f0eb;--mut:#9aaba1;--acc:#35b877;--line:#2c3a32;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1512;--card:#19221d;--fg:#e8f0eb;--mut:#9aaba1;--acc:#35b877;--line:#2c3a32;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:600px;margin:auto}h1{font-size:1.4rem}
+section,details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+input,button{width:100%;font:inherit;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--fg);margin-top:8px}
+label{display:block;margin-top:14px}label input{padding:0;accent-color:var(--acc);height:32px}
+.p{float:right;font-size:1.8rem;font-weight:700;color:var(--acc)}small{color:var(--mut)}
+</style></head><body><main>
+<h1>⚽ Premier League: 5 typów</h1>
+<select id="day" aria-label="Dzień meczów" style="width:100%;font:inherit;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--fg);margin-bottom:12px"></select>
+<div id="out" aria-live="polite"></div>
+<details><summary>Historia typów</summary><div id="hi"></div></details>
+<details><summary>Test skuteczności</summary>
+<p><small>Sprawdza na rozegranych meczach, ile typów by weszło, licząc każdy tylko z wcześniejszych wyników. Używa zaznaczonych statystyk i progów.</small></p>
+<button id="bt">Sprawdź skuteczność</button><div id="tr" aria-live="polite"></div></details>
+<details id="data"><summary>Dane</summary>
+<p><small>Dane pobierają się same. Ręczne wczytanie plików to tylko opcja awaryjna.</small></p>
+<input type="file" id="f" accept=".csv,text/csv" multiple aria-label="Wczytaj pliki CSV">
+<p><small id="auto">Pobieram dane…</small></p><p><small id="info"></small></p><button id="clr">Usuń dane</button></details>
+<details><summary>Statystyki i progi</summary><div id="set"></div></details>
+<button id="go" style="background:var(--acc);color:var(--bg);font-weight:700">Odśwież typy</button>
+<p><small id="when" aria-live="polite"></small></p>
+</main><script>
+// nazwa, kolumny, zakres (team = jedna drużyna), domyślny próg
+const T=[['Rzuty rożne drużyny','HC','AC',1,3.5],['Rzuty rożne w meczu','HC','AC',0,8.5],['Żółte kartki drużyny','HY','AY',1,1.5],['Żółte kartki w meczu','HY','AY',0,3.5],['Faule drużyny','HF','AF',1,9.5],['Gole drużyny','FTHG','FTAG',1,1.5],['Gole w meczu','FTHG','FTAG',0,2.5],['Czerwone kartki drużyny','HR','AR',1,0.5],['Czerwone kartki w meczu','HR','AR',0,0.5],['Celne strzały drużyny','HST','AST',1,3.5],['Celne strzały w meczu','HST','AST',0,7.5]];
+const N=T.length;T.forEach(t=>{t[5]=t[0]});T.push(...T.map(t=>[t[0]+' (poniżej)',t[1],t[2],t[3],t[4],t[0],true]));
+const $=i=>document.getElementById(i);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+let M=load('m',{}),F=load('fx',[]),saved=load('ln',[]),lines=T.map((t,i)=>saved[i]??t[4]);
+const MAX=[10.5,15.5,5.5,8.5,18.5,4.5,6.5,1.5,1.5,9.5,15.5];
+const time=d=>{const [a,b,c]=(d||'').split('/').map(Number);return new Date(c<100?2000+c:c,b-1,a).getTime()};
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const off=load('off',{});
+T.slice(N).forEach(t=>{off[t[0]]??=true});
+[...Array(N).keys()].flatMap(k=>[k,k+N]).forEach(i=>{const t=T[i],box=document.createElement('div'),c=document.createElement('input'),head=document.createElement('label'),l=document.createElement('div'),v=document.createElement('strong'),n=document.createElement('input');
+n.type='range';n.min='0.5';n.max=MAX[i%N];n.step='1';n.value=lines[i];v.textContent=n.value;
+n.oninput=()=>{lines[i]=+n.value;v.textContent=n.value;save('ln',lines);show()};
+c.type='checkbox';c.checked=!off[t[0]];c.style.cssText='width:22px;height:22px;margin:0 8px 0 0;vertical-align:middle;accent-color:var(--acc)';n.disabled=!c.checked;n.setAttribute('aria-label','Próg: '+t[0]);
+c.onchange=()=>{off[t[0]]=!c.checked;n.disabled=!c.checked;save('off',off);show()};
+head.append(c,t[5]+(t[6]?' poniżej: ':' powyżej: '),v);l.append(n);box.append(head,l);$('set').append(box)});
+function ingest(text){const rows=text.replace(/^\uFEFF/,'').trim().split(/\r?\n/).map(l=>l.split(','));const head=rows.shift();let got=0;const next=[];
+for(const c of rows){const o={};head.forEach((k,i)=>o[k.trim()]=c[i]);
+if(o.Div!=='E0'||!o.HomeTeam)continue;got++;
+const r={Date:o.Date,H:o.HomeTeam,A:o.AwayTeam};
+if(!o.FTHG){next.push(r);continue}
+['HC','AC','HY','AY','HF','AF','FTHG','FTAG','HR','AR','HST','AST'].forEach(k=>r[k]=o[k]?+o[k]:null);M[[r.Date,r.H,r.A].join('|')]=r}
+if(next.length)F=next;return got}
+$('f').onchange=async e=>{const bad=[];for(const file of e.target.files){if(!ingest(await file.text()))bad.push(file.name)}
+const ok=save('m',M)&&save('fx',F);e.target.value='';show();
+if(bad.length)$('info').textContent+=' Brak meczów Premier League w: '+bad.join(', ')+'.';if(!ok)$('info').textContent+=' Nie udało się zapisać danych.'};
+async function auto(){let n=0;for(const f of ['prev.csv','E0.csv','fixtures.csv']){try{const x=await fetch('data/'+f,{cache:'no-store'});if(x.ok&&ingest(await x.text()))n++}catch(e){}}
+if(n){save('m',M);save('fx',F);show()}
+$('auto').textContent=n===3?'Dane pobrane automatycznie.':'Nie udało się pobrać wszystkich danych, używam zapisanych.'}
+$('clr').onclick=()=>{M={};F=[];save('m',M);save('fx',F);show()};
+function prob(ex,line){let t=Math.exp(-ex),c=0;for(let i=0;i<=Math.floor(line);i++){c+=t;t*=ex/(i+1)}return Math.max(0,1-c)}
+// nowsze mecze ważą więcej: każdy starszy ma 0,9 wagi poprzedniego
+function form(a){let s=0,w=0,k=1;for(const v of a){s+=v*k;w+=k;k*=0.9}return s/w}
+const newest=a=>[...a].sort((x,y)=>time(y.Date)-time(x.Date));
+// sezon zaczyna się w lipcu
+const season=d=>{const x=new Date(time(d));return x.getFullYear()-(x.getMonth()<6?1:0)};
+// w bieżącym sezonie zdarzenie musi wystąpić min. 5 razy; przy mniej niż 8 meczach (początek sezonu) nie sprawdzamy
+function enough(rows,real,ok,date){const cur=rows.filter(r=>season(r.Date)===season(date));return cur.length<8||cur.filter(r=>ok(real(r))).length>=5}
+function cands(past,m,i){const [name,hk,ak,team,,label,under]=T[i],line=lines[i];const ok=v=>under?v<line:v>line;
+const home=past.filter(r=>r.H===m.H&&r[hk]!=null),away=past.filter(r=>r.A===m.A&&r[ak]!=null);
+if(home.length<5||away.length<5)return [];
+const eh=(form(home.map(r=>r[hk]))+form(away.map(r=>r[hk])))/2,ea=(form(away.map(r=>r[ak]))+form(home.map(r=>r[ak])))/2;
+const opts=team?[[m.H+' (u siebie)',eh,home.map(r=>r[hk]),r=>r[hk]],[m.A+' (wyjazd)',ea,away.map(r=>r[ak]),r=>r[ak]]]:[['Cały mecz',eh+ea,newest([...home,...away]).map(r=>r[hk]+r[ak]),r=>r[hk]+r[ak]]];
+return opts.map(([who,ex,vals,real],side)=>{const rows=team?(side?away:home):[...home,...away];if(!enough(rows,real,ok,m.Date))return null;const q=prob(ex,line);const p=((under?1-q:q)+form(vals.map(v=>+ok(v))))/2;
+return{p,m,who,name,label,under,ok,line,ex,hit:vals.filter(ok).length,n:vals.length,real,i,side,team,hk}}).filter(Boolean)}
+function pick(past,m){let best;T.forEach((t,i)=>{if(off[t[0]])return;for(const c of cands(past,m,i))if(!best||c.p>best.p)best=c});return best}
+// wcześniejsze przewidywania tej samej statystyki, liczone tylko ze starszych meczów
+function history(sorted,i){const out=[];for(const m of sorted){const past=sorted.filter(r=>time(r.Date)<time(m.Date));
+for(const c of cands(past,m,i))if(m[c.hk]!=null)out.push({p:c.p,side:c.side,H:m.H,A:m.A,won:c.ok(c.real(m))})}return out}
+const ratio=a=>{const w=a.filter(x=>x.won).length;if(a.length<10)return `za mało danych (przypadków: ${a.length})`;return `poprzednie prawdopodobieństwo pokryło się w ${Math.round(w/a.length*100)}% (${w} z ${a.length})`};
+function test(){const res=Object.values(M),days={},G=[['80% i więcej',.8],['70–79%',.7],['60–69%',.6],['poniżej 60%',0]].map(g=>({name:g[0],min:g[1],n:0,hit:0,sum:0}));
+for(const r of res)(days[time(r.Date)]=days[time(r.Date)]||[]).push(r);
+for(const d in days){const past=newest(res.filter(r=>time(r.Date)<+d));
+days[d].map(m=>[pick(past,m),m]).filter(x=>x[0]&&x[1][T.find(t=>t[0]===x[0].name)[1]]!=null).sort((a,b)=>b[0].p-a[0].p).slice(0,5).forEach(([x,m])=>{const g=G.find(g=>x.p>=g.min);g.n++;g.sum+=x.p;if(x.ok(x.real(m)))g.hit++})}
+const rows=G.filter(g=>g.n).map(g=>`${g.name}: weszło ${g.hit} z ${g.n} (${Math.round(g.hit/g.n*100)}%, aplikacja przewidywała średnio ${Math.round(g.sum/g.n*100)}%)`);
+$('tr').replaceChildren(...(rows.length?rows:['Za mało danych do testu.']).map(t=>{const e=document.createElement('p');e.textContent=t;return e}))}
+let H=load('hist',[]);
+const same=(a,b)=>time(a.Date)===time(b.Date)&&a.H===b.H&&a.A===b.A&&a.name===b.name&&a.who===b.who&&a.line===b.line;
+const entry=x=>({Date:x.m.Date,H:x.m.H,A:x.m.A,name:x.name,who:x.who,side:x.side,team:x.team,line:x.line,p:x.p});
+function saveBtn(s,x){const b=document.createElement('button'),e=entry(x);
+const set=done=>{b.textContent=done?'Zapisano w historii':'Zapisz typ';b.disabled=done};set(H.some(h=>same(h,e)));
+b.onclick=()=>{H.push(e);if(save('hist',H)){set(true);showHist()}else{H.pop();b.textContent='Nie udało się zapisać'}};s.append(b)}
+function showHist(){const box=$('hi'),res=Object.values(M);let n=0,w=0;
+const items=[...H].sort((a,b)=>time(b.Date)-time(a.Date)).map(h=>{const t=T.find(t=>t[0]===h.name),m=res.find(r=>time(r.Date)===time(h.Date)&&r.H===h.H&&r.A===h.A);
+let mark='⏳',got='';if(t&&m&&m[t[1]]!=null&&m[t[2]]!=null){const v=h.team?m[h.side?t[2]:t[1]]:m[t[1]]+m[t[2]];const ok=t[6]?v<h.line:v>h.line;mark=ok?'✅':'❌';n++;if(ok)w++;got=` · wynik: ${v}`}
+const d=document.createElement('p'),del=document.createElement('button');
+d.textContent=`${mark} ${h.Date} ${h.H} – ${h.A}: ${h.who}, ${t?t[5].toLowerCase():h.name} ${t&&t[6]?'poniżej':'powyżej'} ${h.line} (${Math.round(h.p*100)}%)${got}`;
+del.textContent='Usuń';del.onclick=()=>{H=H.filter(o=>o!==h);save('hist',H);show()};d.append(del);return d});
+const sum=document.createElement('p');sum.textContent=!H.length?'Brak zapisanych typów.':n?`Weszło ${w} z ${n} rozstrzygniętych.`:'Żaden typ nie jest jeszcze rozstrzygnięty.';
+box.replaceChildren(sum,...items)}
+function show(){showHist();$('tr').replaceChildren();const res=Object.values(M),out=$('out');out.replaceChildren();
+const today=new Date().setHours(0,0,0,0);
+const up=F.filter(f=>time(f.Date)>=today).sort((a,b)=>time(a.Date)-time(b.Date));
+$('info').textContent=`Wyniki: ${res.length} meczów. Nadchodzące w terminarzu: ${up.length}.`;
+const sel=$('day'),prev=sel.value;sel.replaceChildren();
+for(let k=0;k<14;k++){const d=new Date(today);d.setDate(d.getDate()+k);const n=up.filter(f=>time(f.Date)===d.getTime()).length;
+const name=(k===0?'Dzisiaj, ':k===1?'Jutro, ':'')+d.toLocaleDateString('pl-PL',{weekday:'short',day:'numeric',month:'numeric'});
+sel.add(new Option(name+' (mecze: '+n+')',d.getTime()))}
+const first=[...sel.options].find(o=>up.some(f=>time(f.Date)===+o.value));
+sel.value=prev||(first?first.value:String(today));if(sel.selectedIndex<0)sel.selectedIndex=0;
+const msg=t=>{const s=document.createElement('section');s.textContent=t;out.append(s);$('data').open=true};
+if(!res.length||!up.length)return msg('Wczytaj wyniki (E0.csv) i aktualny terminarz (fixtures.csv) w sekcji „Dane”.');
+const picks=[],games=up.filter(f=>time(f.Date)===+sel.value);
+if(!games.length)return msg('W tym dniu nie ma meczów w wczytanym terminarzu.');
+const sorted=newest(res),cache={};
+for(const m of games){const best=pick(sorted,m);if(best)picks.push(best)}
+if(T.every(t=>off[t[0]]))return msg('Zaznacz co najmniej jedną statystykę.');
+if(!picks.length)return msg('Za mało meczów w danych (potrzeba min. 5 u siebie i 5 na wyjeździe). Wczytaj też poprzedni sezon.');
+picks.sort((a,b)=>b.p-a.p).slice(0,5).forEach(x=>{const s=document.createElement('section');
+const add=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;s.append(e)};
+add('span',Math.round(x.p*100)+'%','p');add('small',`${x.m.Date} · ${x.m.H} – ${x.m.A}`);add('br','');
+add('strong',`${x.who}: ${x.label.toLowerCase()} ${x.under?'poniżej':'powyżej'} ${x.line}`);add('br','');
+add('small',`Oczekiwane ${x.ex.toFixed(1)} · trafione ${x.hit} z ${x.n}`);const h=cache[x.i]??=history(sorted,x.i);
+const similar=h.filter(o=>Math.abs(o.p-x.p)<=.05);
+const own=h.filter(o=>o.p>=.5&&(x.team?(x.side===0?o.side===0&&o.H===x.m.H:o.side===1&&o.A===x.m.A):o.H===x.m.H||o.A===x.m.A));
+add('br','');add('small',`W lidze: ${ratio(similar)}`);
+add('br','');add('small',`${x.team?'Ta drużyna':'Te drużyny'}: ${ratio(own)}`);saveBtn(s,x);out.append(s)})}
+$('go').onclick=()=>{show();$('when').textContent='Przeliczono o '+new Date().toLocaleTimeString('pl-PL');$('out').scrollIntoView({behavior:'smooth'})};
+$('day').onchange=show;
+$('bt').onclick=test;
+auto();
+show();
+</script></body></html>
